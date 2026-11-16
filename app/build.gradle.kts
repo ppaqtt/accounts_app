@@ -86,6 +86,9 @@ dependencies {
 
     implementation("androidx.biometric:biometric:1.1.0")
 
+    // 端侧票据文字识别
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+
     implementation("io.coil-kt:coil-compose:2.5.0")
 
     testImplementation("junit:junit:4.13.2")

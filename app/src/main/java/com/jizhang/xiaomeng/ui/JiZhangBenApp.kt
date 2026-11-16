@@ -13,23 +13,32 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.jizhang.xiaomeng.ui.screens.AccountsScreen
 import com.jizhang.xiaomeng.ui.screens.AddTransactionScreen
 import com.jizhang.xiaomeng.ui.screens.CategoryBudgetScreen
 import com.jizhang.xiaomeng.ui.screens.CategoryManageScreen
 import com.jizhang.xiaomeng.ui.screens.HomeScreen
 import com.jizhang.xiaomeng.ui.screens.ProfileScreen
+import com.jizhang.xiaomeng.ui.screens.ReceiptOcrScreen
 import com.jizhang.xiaomeng.ui.screens.RecurringTransactionScreen
 import com.jizhang.xiaomeng.ui.screens.ReportScreen
 import com.jizhang.xiaomeng.ui.screens.StatsScreen
 import com.jizhang.xiaomeng.ui.screens.TransactionDetailScreen
+import com.jizhang.xiaomeng.ui.utils.CreditCardReminderScheduler
 import com.jizhang.xiaomeng.viewmodel.TransactionViewModel
 
 sealed class Screen(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
@@ -50,6 +59,13 @@ val items = listOf(
 @Composable
 fun JiZhangBenApp(viewModel: TransactionViewModel) {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val accounts by viewModel.allAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+    val reminderScheduler = remember { CreditCardReminderScheduler(context) }
+
+    LaunchedEffect(accounts) {
+        reminderScheduler.scheduleAll(accounts)
+    }
 
     Scaffold(
         bottomBar = {
@@ -122,6 +138,40 @@ fun JiZhangBenApp(viewModel: TransactionViewModel) {
                 ReportScreen(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() }
+                )
+            }
+            composable("accounts") {
+                AccountsScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable("receipt_ocr") {
+                ReceiptOcrScreen(navController = navController)
+            }
+            composable(
+                route = "add_prefilled?amount={amount}&note={note}&date={date}",
+                arguments = listOf(
+                    navArgument("amount") {
+                        type = NavType.StringType
+                        defaultValue = "0"
+                    },
+                    navArgument("note") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("date") {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    }
+                )
+            ) { backStackEntry ->
+                AddTransactionScreen(
+                    viewModel = viewModel,
+                    navController = navController,
+                    initialAmountText = backStackEntry.arguments?.getString("amount") ?: "0",
+                    initialNote = backStackEntry.arguments?.getString("note") ?: "",
+                    initialDateMillis = backStackEntry.arguments?.getLong("date")?.takeIf { it > 0 }
                 )
             }
         }

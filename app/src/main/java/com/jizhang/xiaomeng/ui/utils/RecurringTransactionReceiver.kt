@@ -31,7 +31,8 @@ class RecurringTransactionReceiver : BroadcastReceiver() {
                             type = recurring.type,
                             categoryId = recurring.categoryId,
                             note = recurring.note.ifEmpty { "周期性账单" },
-                            date = Date()
+                            date = Date(),
+                            accountId = recurring.accountId
                         )
                         transactionRepository.insertTransaction(transaction)
                     }

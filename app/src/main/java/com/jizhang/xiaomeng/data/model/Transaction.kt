@@ -16,7 +16,12 @@ import java.util.Date
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("categoryId")]
+    indices = [
+        Index("categoryId"),
+        Index("accountId"),
+        Index("toAccountId"),
+        Index("externalId")
+    ]
 )
 data class Transaction(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -26,5 +31,10 @@ data class Transaction(
     val note: String = "",
     val tags: String = "", // 逗号分隔的标签，如 "工作,餐饮"
     val date: Date,
-    val createdAt: Date = Date()
+    val createdAt: Date = Date(),
+    // 资金账户；转账时 accountId 为转出账户，toAccountId 为转入账户
+    val accountId: Long? = null,
+    val toAccountId: Long? = null,
+    // 导入账单的交易单号，用于去重
+    val externalId: String? = null
 )

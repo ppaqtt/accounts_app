@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -51,8 +53,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,8 +105,16 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
     var exportResult by remember { mutableIntStateOf(0) }
     var importResult by remember { mutableStateOf<CsvUtils.ImportResult?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var importAccountId by remember { mutableLongStateOf(-1L) }
 
     val coroutineScope = rememberCoroutineScope()
+    val accounts by viewModel.allAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    LaunchedEffect(accounts) {
+        if (accounts.none { it.id == importAccountId }) {
+            importAccountId = accounts.firstOrNull()?.id ?: -1L
+        }
+    }
 
     // 导出文件选择器
     val createDocumentLauncher = rememberLauncherForActivityResult(
@@ -311,6 +323,18 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
             shape = RoundedCornerShape(16.dp)
         ) {
             Column {
+                // 资产与账户
+                ListItem(
+                    leadingContent = {
+                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = Color(0xFF00796B))
+                    },
+                    headlineContent = { Text("资产与账户") },
+                    supportingContent = { Text("账户余额、资产负债、净资产趋势") },
+                    trailingContent = { Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    modifier = Modifier.clickable { navController.navigate("accounts") }
+                )
+                HorizontalDivider()
+
                 // 导出账单
                 ListItem(
                     leadingContent = {
@@ -329,7 +353,7 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
                         Icon(Icons.Filled.Download, contentDescription = null, tint = Color(0xFF2196F3))
                     },
                     headlineContent = { Text("导入账单") },
-                    supportingContent = { Text("支持小萌记账、微信、QQ、支付宝") },
+                    supportingContent = { Text("支付宝/微信/QQ，自动分类并去重") },
                     trailingContent = { Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.clickable { startImport() }
                 )
@@ -1227,20 +1251,41 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
             },
             title = { Text("确认导入") },
             text = {
-                Text("导入的账单将追加到现有数据中，确定要继续吗？")
+                Column {
+                    Text("导入的账单会自动匹配分类，并按交易单号跳过重复记录。")
+                    if (accounts.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("导入到账户", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            accounts.forEach { account ->
+                                FilterChip(
+                                    selected = importAccountId == account.id,
+                                    onClick = { importAccountId = account.id },
+                                    label = { Text(account.name) }
+                                )
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showImportConfirmDialog = false
                         val uri = pendingImportUri
+                        val targetAccountId = importAccountId.takeIf { it > 0 }
                         pendingImportUri = null
                         uri?.let {
                             showLoadingDialog = true
                             coroutineScope.launch {
                                 try {
                                     context.contentResolver.openInputStream(it)?.use { inputStream ->
-                                        importResult = viewModel.importFromCsv(inputStream)
+                                        importResult = viewModel.importFromCsv(inputStream, targetAccountId)
                                     }
                                     showLoadingDialog = false
                                     showImportResultDialog = true
@@ -1251,6 +1296,7 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
                                         totalLines = 0,
                                         successCount = 0,
                                         failedCount = 0,
+                                        skippedCount = 0,
                                         format = CsvUtils.CsvFormat.CUSTOM
                                     )
                                     showImportResultDialog = true
@@ -1292,6 +1338,13 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
                         "成功导入：${result.successCount} 条",
                         color = Color(0xFF4CAF50)
                     )
+                    if (result.skippedCount > 0) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "跳过重复：${result.skippedCount} 条",
+                            color = Color(0xFF9E9E9E)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         "失败行数：${result.failedCount} 条",

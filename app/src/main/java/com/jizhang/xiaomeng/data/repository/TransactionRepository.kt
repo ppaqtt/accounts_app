@@ -28,8 +28,16 @@ class TransactionRepository(private val transactionDao: TransactionDao) {
         return transactionDao.getTransactionById(id)
     }
 
+    suspend fun getAllTransactionsOnce(): List<Transaction> {
+        return transactionDao.getAllTransactionsOnce()
+    }
+
     suspend fun insertTransaction(transaction: Transaction): Long {
         return transactionDao.insertTransaction(transaction)
+    }
+
+    suspend fun insertTransactions(transactions: List<Transaction>): List<Long> {
+        return transactionDao.insertTransactions(transactions)
     }
 
     suspend fun updateTransaction(transaction: Transaction) {

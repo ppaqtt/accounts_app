@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -98,6 +99,7 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
     val monthIncome = viewModel.getTotalIncomeByMonth(currentYear, currentMonth).observeAsState(initial = 0.0)
     val monthExpense = viewModel.getTotalExpenseByMonth(currentYear, currentMonth).observeAsState(initial = 0.0)
     val categoryList = viewModel.allCategories.collectAsStateWithLifecycle(initialValue = emptyList())
+    val accountList = viewModel.allAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val filteredTransactions = remember(monthTransactions.value, searchQuery, showFilter, filterType, minAmount, maxAmount) {
         var result = monthTransactions.value
@@ -158,6 +160,14 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium
             )
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = { navController.navigate("accounts") }) {
+                Icon(
+                    Icons.Filled.AccountBalanceWallet,
+                    contentDescription = "资产与账户",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -325,6 +335,7 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
                         TransactionItem(
                             transaction = transaction,
                             category = category,
+                            accountName = accountList.value.find { it.id == transaction.accountId }?.name,
                             multiSelectMode = multiSelectMode,
                             isSelected = selectedIds.contains(transaction.id),
                             onEditClick = { onEditClick(transaction) },
@@ -594,6 +605,7 @@ fun DayHeader(date: Date, transactions: List<Transaction>, @Suppress("UNUSED_PAR
 fun TransactionItem(
     transaction: Transaction,
     category: Category?,
+    accountName: String? = null,
     multiSelectMode: Boolean = false,
     isSelected: Boolean = false,
     onEditClick: () -> Unit = {},
@@ -601,6 +613,16 @@ fun TransactionItem(
     onSelect: () -> Unit = {},
     onLongClick: () -> Unit = {}
 ) {
+    val amountColor = when (transaction.type) {
+        TransactionType.INCOME -> Color(0xFF4CAF50)
+        TransactionType.TRANSFER -> Color(0xFF2196F3)
+        else -> Color(0xFFF44336)
+    }
+    val iconBackground = when (transaction.type) {
+        TransactionType.INCOME -> Color(0xFFE8F5E9)
+        TransactionType.TRANSFER -> Color(0xFFE3F2FD)
+        else -> Color(0xFFFFEBEE)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -643,10 +665,7 @@ fun TransactionItem(
                 shape = CircleShape,
                 modifier = Modifier.size(40.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (transaction.type == TransactionType.INCOME)
-                        Color(0xFFE8F5E9)
-                    else
-                        Color(0xFFFFEBEE)
+                    containerColor = iconBackground
                 )
             ) {
                 Box(
@@ -656,10 +675,7 @@ fun TransactionItem(
                     Icon(
                         imageVector = IconMapper.getIcon(category?.icon ?: "more_horiz"),
                         contentDescription = category?.name,
-                        tint = if (transaction.type == TransactionType.INCOME)
-                            Color(0xFF4CAF50)
-                        else
-                            Color(0xFFF44336),
+                        tint = amountColor,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -672,9 +688,13 @@ fun TransactionItem(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium
             )
-            if (transaction.note.isNotEmpty()) {
+            val subtitle = listOfNotNull(
+                accountName?.takeIf { it.isNotBlank() },
+                transaction.note.takeIf { it.isNotEmpty() }
+            ).joinToString(" · ")
+            if (subtitle.isNotEmpty()) {
                 Text(
-                    text = transaction.note,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -703,14 +723,14 @@ fun TransactionItem(
         }
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = (if (transaction.type == TransactionType.INCOME) "+" else "-") +
-                    "¥${String.format("%.2f", transaction.amount)}",
+            text = when (transaction.type) {
+                TransactionType.INCOME -> "+¥${String.format("%.2f", transaction.amount)}"
+                TransactionType.TRANSFER -> "⇄ ¥${String.format("%.2f", transaction.amount)}"
+                else -> "-¥${String.format("%.2f", transaction.amount)}"
+            },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            color = if (transaction.type == TransactionType.INCOME)
-                Color(0xFF4CAF50)
-            else
-                Color(0xFFF44336)
+            color = amountColor
         )
     }
 }

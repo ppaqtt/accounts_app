@@ -1,27 +1,56 @@
 package com.jizhang.xiaomeng.ui.utils
 
+import com.jizhang.xiaomeng.data.model.Account
 import com.jizhang.xiaomeng.data.model.Category
 import com.jizhang.xiaomeng.data.model.Transaction
 import com.jizhang.xiaomeng.data.model.TransactionType
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 object CsvUtils {
 
-    private const val CSV_HEADER = "id,type,amount,category_name,note,date,created_at"
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-    private val dateOnlyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    private const val CSV_HEADER = "id,type,amount,category_name,note,date,created_at,account,external_id"
+
+    /** 单条解析结果，尚未绑定分类与账户 */
+    data class ParsedRecord(
+        val amount: Double,
+        val type: TransactionType,
+        val note: String,
+        val date: Date,
+        val externalId: String? = null,
+        val categoryName: String? = null
+    )
+
+    data class ParseResult(
+        val records: List<ParsedRecord>,
+        val totalLines: Int,
+        val failedCount: Int,
+        val format: CsvFormat
+    )
+
+    data class ImportResult(
+        val transactions: List<Transaction>,
+        val totalLines: Int,
+        val successCount: Int,
+        val failedCount: Int,
+        val skippedCount: Int = 0,
+        val format: CsvFormat
+    )
 
     fun exportToCsv(
         transactions: List<Transaction>,
         categories: List<Category>,
+        accounts: List<Account>,
         outputStream: OutputStream
     ): Int {
         val categoryMap = categories.associateBy { it.id }
+        val accountMap = accounts.associateBy { it.id }
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
         var count = 0
 
         OutputStreamWriter(outputStream).use { writer ->
@@ -30,6 +59,7 @@ object CsvUtils {
 
             for (transaction in transactions) {
                 val categoryName = categoryMap[transaction.categoryId]?.name ?: "未知分类"
+                val accountName = transaction.accountId?.let { accountMap[it]?.name } ?: ""
                 val line = listOf(
                     transaction.id.toString(),
                     transaction.type.name,
@@ -37,7 +67,9 @@ object CsvUtils {
                     escapeCsv(categoryName),
                     escapeCsv(transaction.note),
                     dateFormat.format(transaction.date),
-                    dateFormat.format(transaction.createdAt)
+                    dateFormat.format(transaction.createdAt),
+                    escapeCsv(accountName),
+                    escapeCsv(transaction.externalId ?: "")
                 ).joinToString(",")
                 writer.write(line)
                 writer.write("\n")
@@ -48,452 +80,330 @@ object CsvUtils {
         return count
     }
 
-    fun importFromCsv(
-        inputStream: InputStream,
-        categories: List<Category>
-    ): ImportResult {
-        val categoryMap = categories.associateBy { it.name.lowercase(Locale.getDefault()) }
-        val transactions = mutableListOf<Transaction>()
-        var totalLines = 0
-        var successCount = 0
-        var failedCount = 0
-
-        val content = inputStream.bufferedReader().use { it.readText() }
-        val lines = content.lines().filter { it.isNotBlank() }
-
-        val format = detectCsvFormat(lines)
-
-        var isFirstLine = true
-        for (line in lines) {
-            val currentLine = line
-            if (currentLine.isBlank()) continue
-
-            if (isFirstLine) {
-                isFirstLine = false
-                if (isHeaderLine(currentLine, format)) {
-                    continue
-                }
-            }
-
-            totalLines++
-            try {
-                val transaction = parseLine(currentLine, format, categoryMap)
-                if (transaction != null) {
-                    transactions.add(transaction)
-                    successCount++
-                } else {
-                    failedCount++
-                }
-            } catch (e: Exception) {
-                failedCount++
-            }
+    /**
+     * 解析账单文件，兼容支付宝、微信/QQ、小萌记账导出格式。
+     * 支付宝/微信账单表头前可能有多行说明文字，会先定位真正的表头。
+     */
+    fun parseFile(inputStream: InputStream): ParseResult {
+        val content = inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            .removePrefix("\uFEFF")
+        val rows = parseCsv(content)
+        if (rows.isEmpty()) {
+            return ParseResult(emptyList(), 0, 0, CsvFormat.CUSTOM)
         }
 
-        return ImportResult(
-            transactions = transactions,
+        val headerIndex = findHeaderIndex(rows)
+        val format = detectFormat(rows.getOrNull(headerIndex))
+        val header = if (headerIndex >= 0) rows[headerIndex] else null
+        val dataRows = rows.drop(headerIndex + 1)
+
+        val records = mutableListOf<ParsedRecord>()
+        var totalLines = 0
+        var failedCount = 0
+
+        dataRows.forEach { row ->
+            if (row.all { it.isBlank() }) return@forEach
+            totalLines++
+
+            // “不计收支”等行直接跳过，不计入失败
+            if (format != CsvFormat.CUSTOM) {
+                val map = buildColumnMap(header ?: emptyList())
+                val direction = columnValue(row, map, "收/支")
+                    ?: columnValue(row, map, "收支类型")
+                    ?: columnValue(row, map, "收支")
+                if (direction != null && normalizeDirection(direction) == null) {
+                    return@forEach
+                }
+            }
+
+            val record = when (format) {
+                CsvFormat.CUSTOM -> parseCustomRow(row, header)
+                CsvFormat.ALIPAY, CsvFormat.WECHAT, CsvFormat.QQ -> parseWalletsRow(row, header, format)
+            }
+            if (record != null) records.add(record) else failedCount++
+        }
+
+        return ParseResult(
+            records = records,
             totalLines = totalLines,
-            successCount = successCount,
             failedCount = failedCount,
             format = format
         )
     }
 
-    private fun detectCsvFormat(lines: List<String>): CsvFormat {
-        if (lines.isEmpty()) return CsvFormat.CUSTOM
+    fun buildTransactions(
+        records: List<ParsedRecord>,
+        categories: List<Category>,
+        accountId: Long?
+    ): List<Transaction> {
+        return records.mapNotNull { record ->
+            if (record.amount <= 0) return@mapNotNull null
+            val matched = record.categoryName?.let { name ->
+                categories.firstOrNull {
+                    it.type == record.type && it.name.equals(name, ignoreCase = true)
+                }
+            }
+            val category = matched
+                ?: SmartCategoryMatcher.recommendCategory(record.note, record.type, categories)
+                ?: categories.firstOrNull { it.type == record.type }
+                ?: return@mapNotNull null
 
-        val firstLine = lines.first()
-
-        if (firstLine.contains("交易时间") || firstLine.contains("交易类型") || firstLine.contains("收/支")) {
-            return CsvFormat.ALIPAY
-        }
-        if (firstLine.contains("交易时间") || firstLine.contains("收支类型") || firstLine.contains("支付方式")) {
-            return CsvFormat.WECHAT
-        }
-        if (firstLine.contains("交易时间") || firstLine.contains("交易金额") || firstLine.contains("交易状态")) {
-            return CsvFormat.QQ
-        }
-        if (firstLine.contains("type") && firstLine.contains("amount") && firstLine.contains("category_name")) {
-            return CsvFormat.CUSTOM
-        }
-
-        return CsvFormat.CUSTOM
-    }
-
-    private fun isHeaderLine(line: String, format: CsvFormat): Boolean {
-        return when (format) {
-            CsvFormat.CUSTOM -> line.contains("type") && line.contains("amount")
-            CsvFormat.ALIPAY -> line.contains("交易时间") || line.contains("交易号")
-            CsvFormat.WECHAT -> line.contains("交易时间") || line.contains("收支类型")
-            CsvFormat.QQ -> line.contains("交易时间") || line.contains("交易金额")
-        }
-    }
-
-    private fun parseLine(
-        line: String,
-        format: CsvFormat,
-        categoryMap: Map<String, Category>
-    ): Transaction? {
-        val columns = parseCsvLine(line)
-        if (columns.isEmpty()) return null
-
-        return when (format) {
-            CsvFormat.CUSTOM -> parseCustomFormat(columns, categoryMap)
-            CsvFormat.ALIPAY -> parseAlipayFormat(columns, categoryMap)
-            CsvFormat.WECHAT -> parseWechatFormat(columns, categoryMap)
-            CsvFormat.QQ -> parseQqFormat(columns, categoryMap)
+            Transaction(
+                amount = record.amount,
+                type = record.type,
+                categoryId = category.id,
+                note = record.note,
+                date = record.date,
+                accountId = accountId,
+                externalId = record.externalId
+            )
         }
     }
 
-    private fun parseCustomFormat(
-        columns: List<String>,
-        categoryMap: Map<String, Category>
-    ): Transaction? {
-        if (columns.size < 6) return null
+    private fun parseCustomRow(row: List<String>, header: List<String>?): ParsedRecord? {
+        val map = header?.let { buildColumnMap(it) } ?: emptyMap()
 
-        val typeStr = columns.getOrNull(1) ?: return null
-        val amountStr = columns.getOrNull(2) ?: return null
-        val categoryName = columns.getOrNull(3) ?: return null
-        val note = columns.getOrNull(4) ?: ""
-        val dateStr = columns.getOrNull(5) ?: return null
+        val typeStr = columnValue(row, map, "type") ?: row.getOrNull(1) ?: return null
+        val amountStr = columnValue(row, map, "amount") ?: row.getOrNull(2) ?: return null
+        val categoryName = columnValue(row, map, "category_name") ?: row.getOrNull(3)
+        val note = columnValue(row, map, "note") ?: row.getOrNull(4) ?: ""
+        val dateStr = columnValue(row, map, "date") ?: row.getOrNull(5) ?: return null
+        val externalId = columnValue(row, map, "external_id")?.takeIf { it.isNotBlank() }
 
         val type = try {
-            TransactionType.valueOf(typeStr.uppercase())
+            TransactionType.valueOf(typeStr.trim().uppercase(Locale.US))
         } catch (e: Exception) {
             return null
         }
+        // 转账需要转出/转入账户信息，导出的 CSV 无法完整还原，跳过。
+        if (type == TransactionType.TRANSFER) return null
 
-        val amount = amountStr.replace("¥", "").replace(",", "").trim().toDoubleOrNull() ?: return null
-        if (amount <= 0) return null
+        val amount = parseAmount(amountStr) ?: return null
+        val date = parseDate(dateStr) ?: return null
 
-        val date = try {
-            dateFormat.parse(dateStr) ?: Date()
-        } catch (e: Exception) {
-            try {
-                dateOnlyFormat.parse(dateStr) ?: Date()
-            } catch (e2: Exception) {
-                Date()
-            }
-        }
-
-        val category = categoryMap[categoryName.lowercase(Locale.getDefault())]
-        val categoryId = category?.id ?: run {
-            if (type == TransactionType.EXPENSE) {
-                categoryMap.values.firstOrNull { it.type == TransactionType.EXPENSE }?.id
-            } else {
-                categoryMap.values.firstOrNull { it.type == TransactionType.INCOME }?.id
-            } ?: -1L
-        }
-
-        if (categoryId == -1L) return null
-
-        return Transaction(
+        return ParsedRecord(
             amount = amount,
             type = type,
-            categoryId = categoryId,
             note = note,
-            date = date
+            date = date,
+            externalId = externalId,
+            categoryName = categoryName?.takeIf { it.isNotBlank() }
         )
     }
 
-    private fun parseAlipayFormat(
-        columns: List<String>,
-        categoryMap: Map<String, Category>
-    ): Transaction? {
-        if (columns.size < 5) return null
+    private fun parseWalletsRow(
+        row: List<String>,
+        header: List<String>?,
+        format: CsvFormat
+    ): ParsedRecord? {
+        if (header == null) return null
+        val map = buildColumnMap(header)
 
-        var dateStr = ""
-        var amountStr = ""
-        var typeStr = ""
-        var note = ""
-        var status = ""
+        val timeStr = columnValue(row, map, "交易时间")
+            ?: columnValue(row, map, "交易创建时间")
+            ?: columnValue(row, map, "付款时间")
+            ?: return null
+        val amountStr = columnValue(row, map, "金额") ?: return null
+        val directionStr = columnValue(row, map, "收/支")
+            ?: columnValue(row, map, "收支类型")
+            ?: columnValue(row, map, "收支")
+            ?: return null
 
-        for (i in columns.indices) {
-            val col = columns[i].trim()
-            when {
-                col.matches(Regex("\\d{4}-\\d{2}-\\d{2}.*")) -> dateStr = col
-                col.contains("¥") || (col.toDoubleOrNull() != null && col.contains(".") && i > 2) -> {
-                    if (amountStr.isEmpty()) amountStr = col
-                }
-                col == "收入" || col == "支出" || col == "不计收支" -> typeStr = col
-                status.isEmpty() && (col == "交易成功" || col == "交易关闭" || col == "退款成功") -> status = col
-            }
+        val type = normalizeDirection(directionStr) ?: return null
+
+        val status = columnValue(row, map, "交易状态")
+            ?: columnValue(row, map, "当前状态")
+            ?: ""
+        val normalizedStatus = status.replace(" ", "")
+        if (normalizedStatus.contains("关闭") ||
+            normalizedStatus.contains("退款") ||
+            normalizedStatus.contains("失败")
+        ) {
+            return null
         }
 
-        if (dateStr.isEmpty() || amountStr.isEmpty()) {
-            var dateIdx = -1
-            var amountIdx = -1
-            var typeIdx = -1
-            var noteIdx = -1
+        val amount = parseAmount(amountStr) ?: return null
+        val date = parseDate(timeStr) ?: return null
 
-            for (i in columns.indices) {
-                val col = columns[i].trim()
-                if (col.matches(Regex("\\d{4}-\\d{2}-\\d{2}.*")) && dateIdx == -1) {
-                    dateIdx = i
-                } else if (col.contains("¥") && amountIdx == -1) {
-                    amountIdx = i
-                } else if ((col == "收入" || col == "支出") && typeIdx == -1) {
-                    typeIdx = i
+        val merchant = columnValue(row, map, "交易对方")?.trim().orEmpty()
+        val product = columnValue(row, map, "商品说明")
+            ?: columnValue(row, map, "商品名称")
+            ?: columnValue(row, map, "商品")
+            ?: ""
+        val note = listOf(merchant, product.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .ifBlank {
+                when (format) {
+                    CsvFormat.WECHAT, CsvFormat.QQ -> "微信导入"
+                    else -> "支付宝导入"
                 }
             }
 
-            if (dateIdx == -1 || amountIdx == -1) return null
+        val externalId = columnValue(row, map, "交易单号")
+            ?: columnValue(row, map, "交易订单号")
+            ?: columnValue(row, map, "交易号")
+            ?: columnValue(row, map, "商户单号")
 
-            dateStr = columns[dateIdx].trim()
-            amountStr = columns[amountIdx].trim()
-            if (typeIdx != -1) typeStr = columns[typeIdx].trim()
+        return ParsedRecord(
+            amount = amount,
+            type = type,
+            note = note,
+            date = date,
+            externalId = externalId?.trim()?.takeIf { it.isNotBlank() }
+        )
+    }
 
-            if (amountIdx + 1 < columns.size && noteIdx == -1) {
-                noteIdx = amountIdx + 1
-                if (noteIdx < columns.size) {
-                    note = columns[noteIdx].trim()
-                }
+    private fun buildColumnMap(header: List<String>): Map<String, Int> {
+        val map = mutableMapOf<String, Int>()
+        header.forEachIndexed { index, cell ->
+            val name = cell.trim().removePrefix("\uFEFF")
+            if (name.isNotEmpty()) map[name] = index
+        }
+        return map
+    }
+
+    private fun columnValue(row: List<String>, map: Map<String, Int>, keyword: String): String? {
+        val index = map.entries.firstOrNull { it.key.contains(keyword) }?.value ?: return null
+        return row.getOrNull(index)
+    }
+
+    private fun findHeaderIndex(rows: List<List<String>>): Int {
+        val limit = minOf(rows.size, 40)
+        for (i in 0 until limit) {
+            val joined = rows[i].joinToString(",").replace(" ", "")
+            if (joined.contains("交易时间") ||
+                joined.contains("收/支") ||
+                joined.contains("收支类型") ||
+                joined.contains("category_name") ||
+                (joined.contains("type") && joined.contains("amount"))
+            ) {
+                return i
             }
         }
-
-        val type = when (typeStr) {
-            "收入" -> TransactionType.INCOME
-            "支出" -> TransactionType.EXPENSE
-            else -> TransactionType.EXPENSE
+        // 无表头的旧版 CSV：第二列是 EXPENSE/INCOME
+        for (i in 0 until limit) {
+            val typeCell = rows[i].getOrNull(1)?.trim()?.uppercase(Locale.US)
+            if (typeCell == "EXPENSE" || typeCell == "INCOME") return -1
         }
+        return -1
+    }
 
-        val amount = amountStr
+    private fun detectFormat(headerRow: List<String>?): CsvFormat {
+        if (headerRow == null) return CsvFormat.CUSTOM
+        val header = headerRow.joinToString(",").replace(" ", "").replace("\uFEFF", "")
+
+        if (header.contains("category_name") ||
+            (header.contains("type") && header.contains("amount"))
+        ) {
+            return CsvFormat.CUSTOM
+        }
+        if (!header.contains("收/支") && !header.contains("收支")) {
+            return CsvFormat.CUSTOM
+        }
+        if (header.contains("收/付款方式") ||
+            header.contains("商品说明") ||
+            header.contains("交易订单号") ||
+            header.contains("交易分类")
+        ) {
+            return CsvFormat.ALIPAY
+        }
+        if (header.contains("支付方式") ||
+            header.contains("当前状态") ||
+            header.contains("交易单号") ||
+            header.contains("商户单号")
+        ) {
+            return CsvFormat.WECHAT
+        }
+        if (header.contains("交易金额") || header.contains("交易状态")) {
+            return CsvFormat.QQ
+        }
+        return CsvFormat.ALIPAY
+    }
+
+    private fun normalizeDirection(raw: String): TransactionType? {
+        val value = raw.replace(" ", "").replace("　", "")
+        return when {
+            value.startsWith("收入") -> TransactionType.INCOME
+            value.startsWith("支出") -> TransactionType.EXPENSE
+            else -> null
+        }
+    }
+
+    private fun parseAmount(raw: String): Double? {
+        val cleaned = raw
             .replace("¥", "")
+            .replace("￥", "")
             .replace(",", "")
+            .replace(" ", "")
             .replace("+", "")
-            .replace("-", "")
             .trim()
-            .toDoubleOrNull() ?: return null
-        if (amount <= 0) return null
-
-        val date = try {
-            dateFormat.parse(dateStr) ?: Date()
-        } catch (e: Exception) {
-            try {
-                dateOnlyFormat.parse(dateStr) ?: Date()
-            } catch (e2: Exception) {
-                Date()
-            }
-        }
-
-        val defaultCategory = categoryMap.values.firstOrNull { it.type == type }
-        val categoryId = defaultCategory?.id ?: -1L
-        if (categoryId == -1L) return null
-
-        return Transaction(
-            amount = amount,
-            type = type,
-            categoryId = categoryId,
-            note = note.ifEmpty { "支付宝导入" },
-            date = date
-        )
+        if (cleaned.isEmpty() || cleaned == "-") return null
+        val value = cleaned.removePrefix("-").toDoubleOrNull() ?: return null
+        return if (value > 0) value else null
     }
 
-    private fun parseWechatFormat(
-        columns: List<String>,
-        categoryMap: Map<String, Category>
-    ): Transaction? {
-        if (columns.size < 5) return null
-
-        var dateStr = ""
-        var typeStr = ""
-        var amountStr = ""
-        var note = ""
-
-        for (i in columns.indices) {
-            val col = columns[i].trim()
-            when {
-                col.matches(Regex("\\d{4}-\\d{2}-\\d{2}.*")) -> dateStr = col
-                col == "收入" || col == "支出" || col == "/ 收入" || col == "/ 支出" -> typeStr = col.replace("/ ", "")
-                col.startsWith("¥") || (col.contains(".") && col.replace(",", "").toDoubleOrNull() != null) -> {
-                    if (amountStr.isEmpty()) amountStr = col
-                }
-            }
-        }
-
-        if (dateStr.isEmpty() || amountStr.isEmpty()) {
-            var dateIdx = -1
-            var typeIdx = -1
-            var amountIdx = -1
-
-            for (i in columns.indices) {
-                val col = columns[i].trim()
-                if (col.matches(Regex("\\d{4}-\\d{2}-\\d{2}.*")) && dateIdx == -1) {
-                    dateIdx = i
-                } else if ((col == "收入" || col == "支出") && typeIdx == -1) {
-                    typeIdx = i
-                } else if (col.startsWith("¥") && amountIdx == -1) {
-                    amountIdx = i
-                }
-            }
-
-            if (dateIdx == -1 || amountIdx == -1) return null
-
-            dateStr = columns[dateIdx].trim()
-            amountStr = columns[amountIdx].trim()
-            if (typeIdx != -1) typeStr = columns[typeIdx].trim()
-
-            if (dateIdx + 1 < columns.size) {
-                note = columns[dateIdx + 1].trim()
-            }
-        }
-
-        val type = when (typeStr) {
-            "收入" -> TransactionType.INCOME
-            "支出" -> TransactionType.EXPENSE
-            else -> TransactionType.EXPENSE
-        }
-
-        val amount = amountStr
-            .replace("¥", "")
-            .replace(",", "")
-            .trim()
-            .toDoubleOrNull() ?: return null
-        if (amount <= 0) return null
-
-        val date = try {
-            dateFormat.parse(dateStr) ?: Date()
-        } catch (e: Exception) {
-            try {
-                dateOnlyFormat.parse(dateStr) ?: Date()
-            } catch (e2: Exception) {
-                Date()
-            }
-        }
-
-        val defaultCategory = categoryMap.values.firstOrNull { it.type == type }
-        val categoryId = defaultCategory?.id ?: -1L
-        if (categoryId == -1L) return null
-
-        return Transaction(
-            amount = amount,
-            type = type,
-            categoryId = categoryId,
-            note = note.ifEmpty { "微信导入" },
-            date = date
+    private fun parseDate(raw: String): Date? {
+        val value = raw.trim()
+        if (value.isEmpty()) return null
+        val patterns = listOf(
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm",
+            "yyyy-MM-dd",
+            "yyyy/M/d HH:mm:ss",
+            "yyyy/M/d HH:mm",
+            "yyyy/M/d",
+            "yyyy年M月d日 HH:mm:ss",
+            "yyyy年M月d日 HH:mm",
+            "yyyy年M月d日"
         )
+        for (pattern in patterns) {
+            val format = SimpleDateFormat(pattern, Locale.getDefault()).apply { isLenient = false }
+            val position = ParsePosition(0)
+            val parsed = format.parse(value, position)
+            if (parsed != null && position.index == value.length) return parsed
+        }
+        return null
     }
 
-    private fun parseQqFormat(
-        columns: List<String>,
-        categoryMap: Map<String, Category>
-    ): Transaction? {
-        if (columns.size < 4) return null
-
-        var dateStr = ""
-        var amountStr = ""
-        var note = ""
-        var type = TransactionType.EXPENSE
-
-        var dateIdx = -1
-        var amountIdx = -1
-
-        for (i in columns.indices) {
-            val col = columns[i].trim()
-            if (col.matches(Regex("\\d{4}-\\d{2}-\\d{2}.*")) && dateIdx == -1) {
-                dateIdx = i
-                dateStr = col
-            } else if (col.contains("¥") && amountIdx == -1) {
-                amountIdx = i
-                amountStr = col
-            }
-        }
-
-        if (dateIdx == -1) {
-            for (i in columns.indices) {
-                val col = columns[i].trim()
-                if (col.matches(Regex("\\d{4}-\\d{2}-\\d{2}.*"))) {
-                    dateStr = col
-                    dateIdx = i
-                    break
-                }
-            }
-        }
-
-        if (amountIdx == -1) {
-            for (i in columns.indices) {
-                val col = columns[i].trim()
-                if (col.startsWith("¥") || (col.contains(".") && col.replace("¥", "").replace(",", "").toDoubleOrNull() != null)) {
-                    amountStr = col
-                    amountIdx = i
-                    break
-                }
-            }
-        }
-
-        if (dateStr.isEmpty() || amountStr.isEmpty()) return null
-
-        if (amountStr.contains("+")) {
-            type = TransactionType.INCOME
-        }
-
-        val amount = amountStr
-            .replace("¥", "")
-            .replace(",", "")
-            .replace("+", "")
-            .replace("-", "")
-            .trim()
-            .toDoubleOrNull() ?: return null
-        if (amount <= 0) return null
-
-        val date = try {
-            dateFormat.parse(dateStr) ?: Date()
-        } catch (e: Exception) {
-            try {
-                dateOnlyFormat.parse(dateStr) ?: Date()
-            } catch (e2: Exception) {
-                Date()
-            }
-        }
-
-        if (dateIdx + 1 < columns.size && dateIdx + 1 != amountIdx) {
-            note = columns[dateIdx + 1].trim()
-        }
-
-        val defaultCategory = categoryMap.values.firstOrNull { it.type == type }
-        val categoryId = defaultCategory?.id ?: -1L
-        if (categoryId == -1L) return null
-
-        return Transaction(
-            amount = amount,
-            type = type,
-            categoryId = categoryId,
-            note = note.ifEmpty { "QQ导入" },
-            date = date
-        )
-    }
-
-    private fun parseCsvLine(line: String): List<String> {
-        val result = mutableListOf<String>()
-        var current = StringBuilder()
+    private fun parseCsv(content: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val cell = StringBuilder()
         var inQuotes = false
-        var i = 0
+        var index = 0
 
-        while (i < line.length) {
-            val c = line[i]
+        while (index < content.length) {
+            val char = content[index]
             when {
-                c == '"' && inQuotes -> {
-                    if (i + 1 < line.length && line[i + 1] == '"') {
-                        current.append('"')
-                        i++
+                char == '"' -> {
+                    if (inQuotes && index + 1 < content.length && content[index + 1] == '"') {
+                        cell.append('"')
+                        index++
                     } else {
-                        inQuotes = false
+                        inQuotes = !inQuotes
                     }
                 }
-                c == '"' && !inQuotes -> {
-                    inQuotes = true
+                char == ',' && !inQuotes -> {
+                    row.add(cell.toString())
+                    cell.setLength(0)
                 }
-                c == ',' && !inQuotes -> {
-                    result.add(current.toString())
-                    current = StringBuilder()
+                (char == '\n' || char == '\r') && !inQuotes -> {
+                    if (char == '\r' && index + 1 < content.length && content[index + 1] == '\n') {
+                        index++
+                    }
+                    row.add(cell.toString())
+                    cell.setLength(0)
+                    if (row.any { it.isNotBlank() }) rows.add(row)
+                    row = mutableListOf()
                 }
-                else -> {
-                    current.append(c)
-                }
+                else -> cell.append(char)
             }
-            i++
+            index++
         }
-        result.add(current.toString())
-        return result
+        row.add(cell.toString())
+        if (row.any { it.isNotBlank() }) rows.add(row)
+        return rows
     }
 
     private fun escapeCsv(value: String): String {
@@ -510,12 +420,4 @@ object CsvUtils {
         WECHAT("微信"),
         QQ("QQ")
     }
-
-    data class ImportResult(
-        val transactions: List<Transaction>,
-        val totalLines: Int,
-        val successCount: Int,
-        val failedCount: Int,
-        val format: CsvFormat
-    )
 }

@@ -13,5 +13,6 @@ data class RecurringTransaction(
     val note: String = "",
     val dayOfMonth: Int, // 每月几号执行
     val isEnabled: Boolean = true,
-    val createdAt: Date = Date()
+    val createdAt: Date = Date(),
+    val accountId: Long? = null
 )

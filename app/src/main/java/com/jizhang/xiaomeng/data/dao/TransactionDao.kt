@@ -15,6 +15,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY date DESC, createdAt DESC")
     fun getAllTransactions(): Flow<List<Transaction>>
 
+    @Query("SELECT * FROM transactions ORDER BY date DESC, createdAt DESC")
+    suspend fun getAllTransactionsOnce(): List<Transaction>
+
     @Query("SELECT * FROM transactions WHERE type = :type ORDER BY date DESC, createdAt DESC")
     fun getTransactionsByType(type: TransactionType): Flow<List<Transaction>>
 
@@ -26,6 +29,9 @@ interface TransactionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(transaction: Transaction): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransactions(transactions: List<Transaction>): List<Long>
 
     @Update
     suspend fun updateTransaction(transaction: Transaction)
@@ -44,6 +50,15 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE date >= :startDate AND date <= :endDate AND type = :type ORDER BY date DESC")
     fun getTransactionsByDateRangeAndType(startDate: Long, endDate: Long, type: TransactionType): Flow<List<Transaction>>
+
+    @Query("UPDATE transactions SET accountId = NULL WHERE accountId = :accountId")
+    suspend fun clearAccount(accountId: Long)
+
+    @Query("UPDATE transactions SET toAccountId = NULL WHERE toAccountId = :accountId")
+    suspend fun clearToAccount(accountId: Long)
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE accountId = :accountId OR toAccountId = :accountId")
+    suspend fun countByAccount(accountId: Long): Int
 }
 
 data class CategorySummary(

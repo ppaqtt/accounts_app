@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jizhang.xiaomeng.data.model.Transaction
+import com.jizhang.xiaomeng.data.model.TransactionType
 import com.jizhang.xiaomeng.viewmodel.TransactionViewModel
 import androidx.navigation.NavController
 import java.text.SimpleDateFormat
@@ -29,6 +30,8 @@ fun TransactionDetailScreen(
     var categoryName by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
     var tagsText by remember { mutableStateOf("") }
+    var accountName by remember { mutableStateOf("") }
+    var toAccountName by remember { mutableStateOf("") }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     // 加载交易数据
@@ -37,15 +40,33 @@ fun TransactionDetailScreen(
         transaction = tx
         if (tx != null) {
             noteText = tx.note
+            tagsText = tx.tags
             val cat = viewModel.getCategoryById(tx.categoryId)
             if (cat != null) {
                 categoryName = cat.name
                 categoryIcon = cat.icon
             }
+            accountName = tx.accountId?.let { viewModel.getAccountById(it)?.name } ?: ""
+            toAccountName = tx.toAccountId?.let { viewModel.getAccountById(it)?.name } ?: ""
         }
     }
 
     val tx = transaction
+    val typeLabel = when (tx?.type) {
+        TransactionType.INCOME -> "收入"
+        TransactionType.TRANSFER -> "转账"
+        else -> "支出"
+    }
+    val typeColor = when (tx?.type) {
+        TransactionType.INCOME -> Color(0xFF4CAF50)
+        TransactionType.TRANSFER -> Color(0xFF2196F3)
+        else -> Color(0xFFF44336)
+    }
+    val typeContainerColor = when (tx?.type) {
+        TransactionType.INCOME -> Color(0xFFE8F5E9)
+        TransactionType.TRANSFER -> Color(0xFFE3F2FD)
+        else -> Color(0xFFFFEBEE)
+    }
 
     Scaffold(
         topBar = {
@@ -94,10 +115,7 @@ fun TransactionDetailScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE)
-                            Color(0xFFFFEBEE)
-                        else
-                            Color(0xFFE8F5E9)
+                        containerColor = typeContainerColor
                     )
                 ) {
                     Column(
@@ -107,22 +125,16 @@ fun TransactionDetailScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE) "支出" else "收入",
+                            text = typeLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE)
-                                Color(0xFFF44336)
-                            else
-                                Color(0xFF4CAF50)
+                            color = typeColor
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "¥${String.format("%.2f", tx.amount)}",
                             style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE)
-                                Color(0xFFF44336)
-                            else
-                                Color(0xFF4CAF50)
+                            color = typeColor
                         )
                     }
                 }
@@ -150,6 +162,44 @@ fun TransactionDetailScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
+                        }
+
+                        HorizontalDivider()
+
+                        // 账户
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (tx.type == TransactionType.TRANSFER) "转出账户" else "账户",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = accountName.ifBlank { "未指定" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+
+                        if (tx.type == TransactionType.TRANSFER) {
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "转入账户",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = toAccountName.ifBlank { "未指定" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
 
                         HorizontalDivider()
@@ -184,13 +234,10 @@ fun TransactionDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE) "支出" else "收入",
+                                text = typeLabel,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE)
-                                    Color(0xFFF44336)
-                                else
-                                    Color(0xFF4CAF50)
+                                color = typeColor
                             )
                         }
                     }

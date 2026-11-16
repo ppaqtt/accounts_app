@@ -1,8 +1,11 @@
 package com.jizhang.xiaomeng.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -190,9 +193,17 @@ fun AddRecurringTransactionDialog(
     var dayOfMonth by remember { mutableStateOf("1") }
     var note by remember { mutableStateOf("") }
     var selectedCategoryId by remember { mutableStateOf(-1L) }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
 
     val allCategories = viewModel.allCategories.collectAsStateWithLifecycle(initialValue = emptyList())
+    val accounts = viewModel.allAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
     val filteredCategories = allCategories.value.filter { cat -> cat.type == selectedType }
+
+    LaunchedEffect(accounts.value) {
+        if (selectedAccountId == null || accounts.value.none { it.id == selectedAccountId }) {
+            selectedAccountId = accounts.value.firstOrNull()?.id
+        }
+    }
 
     LaunchedEffect(filteredCategories) {
         if (filteredCategories.isNotEmpty()) {
@@ -208,6 +219,7 @@ fun AddRecurringTransactionDialog(
         title = { Text("添加周期性账单") },
         text = {
             Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -259,6 +271,25 @@ fun AddRecurringTransactionDialog(
                     )
                 }
 
+                Text(
+                    text = "扣款账户",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    accounts.value.forEach { account ->
+                        FilterChip(
+                            selected = selectedAccountId == account.id,
+                            onClick = { selectedAccountId = account.id },
+                            label = { Text(account.name) }
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
@@ -302,7 +333,8 @@ fun AddRecurringTransactionDialog(
                                 categoryId = selectedCategoryId,
                                 dayOfMonth = day,
                                 note = note,
-                                isEnabled = true
+                                isEnabled = true,
+                                accountId = selectedAccountId
                             )
                         )
                     }
