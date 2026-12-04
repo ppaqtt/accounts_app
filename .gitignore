@@ -81,3 +81,8 @@ htmlcov/
 # ===== Local uploads / secrets =====
 /.uploads/
 /keystore/
+*.jks
+*.keystore
+*.p12
+init.gradle.kts
+tasklist
