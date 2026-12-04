@@ -720,7 +720,9 @@ fun TransactionItem(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = IconMapper.getIcon(category?.icon ?: "more_horiz"),
+                        imageVector = IconMapper.getIcon(
+                            if (transaction.type == TransactionType.TRANSFER) "swap_horiz" else category?.icon ?: "more_horiz"
+                        ),
                         contentDescription = category?.name,
                         tint = amountColor,
                         modifier = Modifier.size(24.dp)
@@ -731,7 +733,7 @@ fun TransactionItem(
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = category?.name ?: "未知分类",
+                text = if (transaction.type == TransactionType.TRANSFER) "账户转账" else category?.name ?: "未知分类",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium
             )

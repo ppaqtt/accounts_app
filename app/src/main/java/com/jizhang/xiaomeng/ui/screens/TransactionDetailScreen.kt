@@ -42,10 +42,15 @@ fun TransactionDetailScreen(
         if (tx != null) {
             noteText = tx.note
             tagsText = tx.tags
-            val cat = viewModel.getCategoryById(tx.categoryId)
-            if (cat != null) {
-                categoryName = cat.name
-                categoryIcon = cat.icon
+            if (tx.type == TransactionType.TRANSFER) {
+                categoryName = "账户转账"
+                categoryIcon = "swap_horiz"
+            } else {
+                val cat = viewModel.getCategoryById(tx.categoryId)
+                if (cat != null) {
+                    categoryName = cat.name
+                    categoryIcon = cat.icon
+                }
             }
             accountName = tx.accountId?.let { viewModel.getAccountById(it)?.name } ?: ""
             toAccountName = tx.toAccountId?.let { viewModel.getAccountById(it)?.name } ?: ""

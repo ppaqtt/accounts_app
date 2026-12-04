@@ -5,3 +5,10 @@ enum class TransactionType {
     INCOME,
     TRANSFER
 }
+
+val TransactionType.displayName: String
+    get() = when (this) {
+        TransactionType.EXPENSE -> "支出"
+        TransactionType.INCOME -> "收入"
+        TransactionType.TRANSFER -> "转账"
+    }

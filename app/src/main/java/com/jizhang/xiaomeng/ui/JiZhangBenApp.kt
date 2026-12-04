@@ -36,6 +36,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.jizhang.xiaomeng.ui.screens.AccountsScreen
 import com.jizhang.xiaomeng.ui.screens.AddTransactionScreen
+import com.jizhang.xiaomeng.ui.screens.AnnualReportScreen
 import com.jizhang.xiaomeng.ui.screens.CategoryBudgetScreen
 import com.jizhang.xiaomeng.ui.screens.CategoryManageScreen
 import com.jizhang.xiaomeng.ui.screens.HomeScreen
@@ -199,6 +200,12 @@ fun JiZhangBenApp(
             }
             composable("accounts") {
                 AccountsScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable("annual_report") {
+                AnnualReportScreen(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() }
                 )
