@@ -2,6 +2,7 @@ package com.jizhang.xiaomeng
 
 import android.app.Application
 import com.jizhang.xiaomeng.data.db.AppDatabase
+import com.jizhang.xiaomeng.data.repository.AccountRepository
 import com.jizhang.xiaomeng.data.repository.CategoryRepository
 import com.jizhang.xiaomeng.data.repository.RecurringTransactionRepository
 import com.jizhang.xiaomeng.data.repository.TransactionRepository
@@ -22,24 +23,6 @@ class JiZhangBenApplication : Application() {
         get() = CategoryRepository(database.categoryDao())
     val recurringTransactionRepository: RecurringTransactionRepository
         get() = RecurringTransactionRepository(database.recurringTransactionDao())
-
-    override fun onCreate() {
-        super.onCreate()
-        RecurringTransactionReceiver.schedule(this)
-        QuickAddShortcut.createShortcut(this)
-        val backupManager = AutoBackupManager(this)
-        backupManager.applyPendingRestoreIfNeeded(getDatabasePath("jizhangben_database"))
-        if (backupManager.shouldBackupToday()) {
-            CoroutineScope(Dispatchers.IO).launch {
-                // 先确保数据库已创建并落盘，再进行每日自动备份。
-                database.openHelper.writableDatabase
-                    .query("PRAGMA wal_checkpoint(FULL)")
-                    .use { it.moveToFirst() }
-                val dbFile = getDatabasePath("jizhangben_database")
-                if (dbFile.exists()) {
-                    backupManager.performBackup(dbFile)
-                }
-            }
-        }
-    }
+    val accountRepository: AccountRepository
+        get() = AccountRepository(database.accountDao(), database.transactionDao())
 }

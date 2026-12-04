@@ -24,6 +24,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE bookId = :book AND type = :type ORDER BY date DESC, createdAt DESC")
     fun getTransactionsByBookAndType(book: String, type: TransactionType): Flow<List<Transaction>>
 
+    @Query("SELECT * FROM transactions ORDER BY date DESC, createdAt DESC")
+    suspend fun getAllTransactionsOnce(): List<Transaction>
+
     @Query("SELECT * FROM transactions WHERE type = :type ORDER BY date DESC, createdAt DESC")
     fun getTransactionsByType(type: TransactionType): Flow<List<Transaction>>
 
@@ -35,6 +38,9 @@ interface TransactionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(transaction: Transaction): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransactions(transactions: List<Transaction>): List<Long>
 
     @Update
     suspend fun updateTransaction(transaction: Transaction)
@@ -66,9 +72,6 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE date >= :startDate AND date <= :endDate AND type = :type ORDER BY date DESC")
     fun getTransactionsByDateRangeAndType(startDate: Long, endDate: Long, type: TransactionType): Flow<List<Transaction>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTransactions(transactions: List<Transaction>)
-
     @Query("UPDATE transactions SET bookId = :newBook WHERE bookId = :oldBook")
     suspend fun renameBookTransactions(oldBook: String, newBook: String)
 
@@ -77,6 +80,15 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET categoryId = :targetCategoryId WHERE categoryId = :categoryId")
     suspend fun reassignCategory(categoryId: Long, targetCategoryId: Long)
+
+    @Query("UPDATE transactions SET accountId = NULL WHERE accountId = :accountId")
+    suspend fun clearAccount(accountId: Long)
+
+    @Query("UPDATE transactions SET toAccountId = NULL WHERE toAccountId = :accountId")
+    suspend fun clearToAccount(accountId: Long)
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE accountId = :accountId OR toAccountId = :accountId")
+    suspend fun countByAccount(accountId: Long): Int
 }
 
 data class CategorySummary(

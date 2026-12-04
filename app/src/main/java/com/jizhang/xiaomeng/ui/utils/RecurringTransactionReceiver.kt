@@ -47,7 +47,8 @@ class RecurringTransactionReceiver : BroadcastReceiver() {
                             categoryId = recurring.categoryId,
                             note = note,
                             date = Date(),
-                            bookId = book
+                            bookId = book,
+                            accountId = recurring.accountId
                         )
                     )
                 }

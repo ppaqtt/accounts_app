@@ -53,6 +53,10 @@
         </receiver>
 
         <receiver
+            android:name=".ui.utils.CreditCardReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".ui.utils.RecurringTransactionReceiver"
             android:exported="false">
             <intent-filter>

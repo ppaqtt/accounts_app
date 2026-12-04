@@ -1,6 +1,7 @@
 package com.jizhang.xiaomeng.ui.utils
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -9,9 +10,11 @@ import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Chair
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.ConfirmationNumber
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FitnessCenter
@@ -32,7 +35,8 @@ import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,7 +76,11 @@ object IconMapper {
         "savings" to Icons.Filled.Savings,
         "account_balance" to Icons.Filled.AccountBalance,
         "nature" to Icons.Filled.Nature,
-        "phone_iphone" to Icons.Filled.PhoneIphone
+        "phone_iphone" to Icons.Filled.PhoneIphone,
+        "swap_horiz" to Icons.Filled.SwapHoriz,
+        "credit_card" to Icons.Filled.CreditCard,
+        "smartphone" to Icons.Filled.Smartphone,
+        "chat" to Icons.Filled.Chat
     )
 
     fun getIcon(iconName: String): ImageVector {

@@ -2,6 +2,7 @@ package com.jizhang.xiaomeng.ui.screens
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -30,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -39,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +56,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.jizhang.xiaomeng.data.model.Account
+import com.jizhang.xiaomeng.data.model.AccountType
 import com.jizhang.xiaomeng.data.model.Category
 import com.jizhang.xiaomeng.data.model.Transaction
 import com.jizhang.xiaomeng.data.model.TransactionType
@@ -72,7 +79,10 @@ import java.util.Locale
 fun AddTransactionScreen(
     viewModel: TransactionViewModel,
     navController: NavController,
-    transactionId: Long = -1L
+    transactionId: Long = -1L,
+    initialAmountText: String = "0",
+    initialNote: String = "",
+    initialDateMillis: Long? = null
 ) {
     val bookManager = LocalBookManager.current
     val appSettings = LocalAppSettings.current
@@ -81,11 +91,20 @@ fun AddTransactionScreen(
     var selectedType by remember {
         mutableStateOf(if (appSettings.defaultExpense) TransactionType.EXPENSE else TransactionType.INCOME)
     }
-    var amount by remember { mutableDoubleStateOf(0.0) }
-    var amountText by remember { mutableStateOf("0") }
-    var note by remember { mutableStateOf("") }
+    var amountText by remember {
+        mutableStateOf(
+            if (initialAmountText.toDoubleOrNull() != null) initialAmountText else "0"
+        )
+    }
+    var amount by remember { mutableDoubleStateOf(amountText.toDoubleOrNull() ?: 0.0) }
+    var note by remember { mutableStateOf(initialNote) }
     var selectedCategoryId by remember { mutableLongStateOf(-1L) }
-    var selectedDate by remember { mutableStateOf(Date()) }
+    var selectedAccountId by remember { mutableLongStateOf(-1L) }
+    var selectedToAccountId by remember { mutableLongStateOf(-1L) }
+    var selectedDate by remember {
+        mutableStateOf(initialDateMillis?.let { Date(it) } ?: Date())
+    }
+    var installmentPeriods by remember { mutableIntStateOf(1) }
     var selectedCurrency by remember { mutableStateOf(CurrencyUtils.CNY) }
     var rates by remember { mutableStateOf<Map<String, Double>>(emptyMap()) }
     var rateLoading by remember { mutableStateOf(false) }
@@ -93,7 +112,6 @@ fun AddTransactionScreen(
     var existingTransaction by remember { mutableStateOf<Transaction?>(null) }
 
     val context = LocalContext.current
-    val calendar = Calendar.getInstance()
 
     // 非人民币时按 ECB 参考汇率换算
     LaunchedEffect(selectedCurrency.code) {
@@ -115,6 +133,15 @@ fun AddTransactionScreen(
 
     val categories = viewModel.getCategoriesByType(selectedType)
         .observeAsState(initial = emptyList())
+    val incomeCategories = viewModel.getCategoriesByType(TransactionType.INCOME)
+        .observeAsState(initial = emptyList())
+    val accounts by viewModel.allAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val visibleCategories = when (selectedType) {
+        TransactionType.INCOME -> incomeCategories.value
+        TransactionType.EXPENSE -> categories.value
+        TransactionType.TRANSFER -> emptyList()
+    }
 
     LaunchedEffect(transactionId) {
         if (transactionId > 0) {
@@ -136,26 +163,47 @@ fun AddTransactionScreen(
     }
 
     // 统一处理分类选择：当分类列表变化或切换类型时，自动选中第一个分类
-    LaunchedEffect(categories.value, selectedType) {
-        if (categories.value.isNotEmpty()) {
-            val currentExists = categories.value.any { it.id == selectedCategoryId }
+    LaunchedEffect(visibleCategories, selectedType) {
+        if (selectedType != TransactionType.TRANSFER && visibleCategories.isNotEmpty()) {
+            val currentExists = visibleCategories.any { it.id == selectedCategoryId }
             if (!currentExists) {
-                selectedCategoryId = categories.value[0].id
+                selectedCategoryId = visibleCategories[0].id
             }
         }
     }
 
+    LaunchedEffect(accounts) {
+        if (accounts.isNotEmpty()) {
+            if (accounts.none { it.id == selectedAccountId }) {
+                selectedAccountId = accounts.first().id
+            }
+            if (accounts.none { it.id == selectedToAccountId }) {
+                selectedToAccountId = accounts.firstOrNull { it.id != selectedAccountId }?.id ?: accounts.first().id
+            }
+        }
+    }
+
+    val selectedAccount = accounts.find { it.id == selectedAccountId }
+    val isTransfer = selectedType == TransactionType.TRANSFER
+    val isCreditCardExpense = selectedType == TransactionType.EXPENSE &&
+            selectedAccount?.type == AccountType.CREDIT_CARD
+
+    LaunchedEffect(isCreditCardExpense) {
+        if (!isCreditCardExpense) installmentPeriods = 1
+    }
+
     fun showDatePicker() {
+        val cal = Calendar.getInstance().apply { time = selectedDate }
         DatePickerDialog(
             context,
             { _, year, month, dayOfMonth ->
-                val cal = Calendar.getInstance()
-                cal.set(year, month, dayOfMonth)
-                selectedDate = cal.time
+                val picked = Calendar.getInstance()
+                picked.set(year, month, dayOfMonth)
+                selectedDate = picked.time
             },
-            calendar.get(Calendar.YEAR),
-            calendar.get(Calendar.MONTH),
-            calendar.get(Calendar.DAY_OF_MONTH)
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
         ).show()
     }
 
@@ -184,15 +232,43 @@ fun AddTransactionScreen(
         }
     }
 
-    fun onClearClick() {
+    fun resetForm() {
         amountText = "0"
         amount = 0.0
         note = ""
-        selectedCategoryId = categories.value.firstOrNull()?.id ?: -1L
+        selectedCategoryId = visibleCategories.firstOrNull()?.id ?: -1L
+        installmentPeriods = 1
+    }
+
+    fun onClearClick() {
+        resetForm()
     }
 
     fun saveTransaction() {
-        if (amount <= 0 || selectedCategoryId == -1L) return
+        if (amount <= 0) return
+
+        if (isTransfer) {
+            if (selectedAccountId == -1L ||
+                selectedToAccountId == -1L ||
+                selectedAccountId == selectedToAccountId
+            ) {
+                return
+            }
+            viewModel.transfer(
+                fromAccountId = selectedAccountId,
+                toAccountId = selectedToAccountId,
+                amount = amount,
+                note = note,
+                date = selectedDate
+            )
+            resetForm()
+            navController.navigate("home") {
+                popUpTo("home") { inclusive = true }
+            }
+            return
+        }
+
+        if (selectedCategoryId == -1L || selectedAccountId == -1L) return
         if (selectedCurrency.code != "CNY" && rate <= 0) return
 
         val isForeign = selectedCurrency.code != "CNY"
@@ -212,7 +288,8 @@ fun AddTransactionScreen(
                     type = selectedType,
                     categoryId = selectedCategoryId,
                     note = finalNote,
-                    date = selectedDate
+                    date = selectedDate,
+                    accountId = selectedAccountId
                 )
             )
             // 从详情页进入编辑时，替换掉旧的详情页，保证返回后看到最新数据。
@@ -232,18 +309,24 @@ fun AddTransactionScreen(
                 categoryId = selectedCategoryId,
                 note = finalNote,
                 date = selectedDate,
-                bookId = bookManager.currentBook
-            )
+                bookId = bookManager.currentBook,
+                accountId = selectedAccountId
+            ),
+            installmentPeriods
         )
 
-        // 重置表单
-        amountText = "0"
-        amount = 0.0
-        note = ""
-        selectedCategoryId = categories.value.firstOrNull()?.id ?: -1L
+        resetForm()
         navController.navigate("home") {
             popUpTo("home") { inclusive = true }
         }
+    }
+
+    val canSave = when {
+        amount <= 0 -> false
+        isTransfer -> selectedAccountId != -1L &&
+                selectedToAccountId != -1L &&
+                selectedAccountId != selectedToAccountId
+        else -> selectedCategoryId != -1L && selectedAccountId != -1L
     }
 
     Column(
@@ -252,17 +335,30 @@ fun AddTransactionScreen(
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        Text(
-            text = if (isEditing) "编辑账单" else "记一笔",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center
-        )
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(modifier = Modifier.size(48.dp))
+            Text(
+                text = if (isEditing) "编辑账单" else "记一笔",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center
+            )
+            IconButton(onClick = { navController.navigate("receipt_ocr") }) {
+                Icon(
+                    Icons.Filled.DocumentScanner,
+                    contentDescription = "票据识别",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 支出/收入切换
+        // 支出/收入/转账切换
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -285,6 +381,16 @@ fun AddTransactionScreen(
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = Color(0xFFE8F5E9),
                     selectedLabelColor = Color(0xFF4CAF50)
+                )
+            )
+            FilterChip(
+                selected = selectedType == TransactionType.TRANSFER,
+                onClick = { selectedType = TransactionType.TRANSFER },
+                label = { Text("转账") },
+                modifier = Modifier.weight(1f),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Color(0xFFE3F2FD),
+                    selectedLabelColor = Color(0xFF2196F3)
                 )
             )
         }
@@ -315,10 +421,11 @@ fun AddTransactionScreen(
                     text = "${selectedCurrency.symbol}${String.format(Locale.CHINA, "%.2f", amount)}",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (selectedType == TransactionType.INCOME)
-                        Color(0xFF4CAF50)
-                    else
-                        Color(0xFFF44336)
+                    color = when (selectedType) {
+                        TransactionType.INCOME -> Color(0xFF4CAF50)
+                        TransactionType.TRANSFER -> Color(0xFF2196F3)
+                        else -> Color(0xFFF44336)
+                    }
                 )
                 if (selectedCurrency.code != "CNY") {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -369,28 +476,80 @@ fun AddTransactionScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 分类选择
-        Text(
-            text = "选择分类",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
+        // 账户选择
+        if (isTransfer) {
+            AccountSelector(
+                title = "转出账户",
+                accounts = accounts,
+                selectedId = selectedAccountId,
+                onSelect = { selectedAccountId = it }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            AccountSelector(
+                title = "转入账户",
+                accounts = accounts,
+                selectedId = selectedToAccountId,
+                onSelect = { selectedToAccountId = it }
+            )
+        } else {
+            AccountSelector(
+                title = "账户",
+                accounts = accounts,
+                selectedId = selectedAccountId,
+                onSelect = { selectedAccountId = it }
+            )
+        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (!isTransfer) {
+            Spacer(modifier = Modifier.height(12.dp))
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(5),
-            modifier = Modifier.height(120.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items(categories.value) { category ->
-                CategoryItem(
-                    category = category,
-                    isSelected = selectedCategoryId == category.id,
-                    type = selectedType,
-                    onClick = { selectedCategoryId = category.id }
-                )
+            // 分类选择
+            Text(
+                text = "选择分类",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(5),
+                modifier = Modifier.height(120.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(visibleCategories) { category ->
+                    CategoryItem(
+                        category = category,
+                        isSelected = selectedCategoryId == category.id,
+                        type = selectedType,
+                        onClick = { selectedCategoryId = category.id }
+                    )
+                }
+            }
+        }
+
+        if (isCreditCardExpense) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "信用卡分期",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(1 to "不分期", 3 to "3期", 6 to "6期", 12 to "12期").forEach { (periods, label) ->
+                    FilterChip(
+                        selected = installmentPeriods == periods,
+                        onClick = { installmentPeriods = periods },
+                        label = { Text(label) }
+                    )
+                }
             }
         }
 
@@ -448,15 +607,54 @@ fun AddTransactionScreen(
                 .fillMaxWidth()
                 .height(52.dp),
             shape = RoundedCornerShape(12.dp),
-            enabled = amount > 0 && selectedCategoryId != -1L &&
-                    (selectedCurrency.code == "CNY" || rate > 0)
+            enabled = canSave && (selectedCurrency.code == "CNY" || rate > 0)
         ) {
             Icon(Icons.Filled.Check, contentDescription = null)
             Spacer(modifier = Modifier.size(8.dp))
             Text(
-                text = if (isEditing) "保存修改" else "保存",
+                text = when {
+                    isTransfer -> "确认转账"
+                    isEditing -> "保存修改"
+                    else -> "保存"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccountSelector(
+    title: String,
+    accounts: List<Account>,
+    selectedId: Long,
+    onSelect: (Long) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        accounts.forEach { account ->
+            FilterChip(
+                selected = selectedId == account.id,
+                onClick = { onSelect(account.id) },
+                label = { Text(account.name) },
+                leadingIcon = {
+                    Icon(
+                        IconMapper.getIcon(account.type.icon),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             )
         }
     }
