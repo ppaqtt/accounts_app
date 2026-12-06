@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -68,12 +70,14 @@ import com.jizhang.xiaomeng.data.model.Category
 import com.jizhang.xiaomeng.data.model.Transaction
 import com.jizhang.xiaomeng.data.model.TransactionType
 import com.jizhang.xiaomeng.ui.utils.DateUtils
+import com.jizhang.xiaomeng.ui.utils.ExchangeRateRepository
 import com.jizhang.xiaomeng.ui.utils.IconMapper
 import com.jizhang.xiaomeng.ui.utils.LocalBookManager
 import com.jizhang.xiaomeng.ui.utils.LocalBudgetManager
 import com.jizhang.xiaomeng.viewmodel.TransactionViewModel
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -98,6 +102,11 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
     val monthIncome = viewModel.getTotalIncomeByMonth(currentYear, currentMonth).observeAsState(initial = 0.0)
     val monthExpense = viewModel.getTotalExpenseByMonth(currentYear, currentMonth).observeAsState(initial = 0.0)
     val categoryList = viewModel.allCategories.collectAsStateWithLifecycle(initialValue = emptyList())
+    val accountList = viewModel.allAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val prevYear = if (currentMonth == 0) currentYear - 1 else currentYear
+    val prevMonth = if (currentMonth == 0) 11 else currentMonth - 1
+    val prevMonthExpense = viewModel.getTotalExpenseByMonth(prevYear, prevMonth).observeAsState(initial = 0.0)
 
     val filteredTransactions = remember(monthTransactions.value, searchQuery, showFilter, filterType, minAmount, maxAmount) {
         var result = monthTransactions.value
@@ -105,6 +114,7 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
             val query = searchQuery.lowercase()
             result = result.filter { transaction ->
                 transaction.note.lowercase().contains(query) ||
+                        transaction.tags.lowercase().contains(query) ||
                         categoryList.value.find { it.id == transaction.categoryId }?.name?.lowercase()?.contains(query) == true
             }
         }
@@ -156,8 +166,23 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
                 text = "📒 ${bookManager.currentBook}",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
             )
+            IconButton(onClick = { navController.navigate("accounts") }) {
+                Icon(
+                    Icons.Filled.AccountBalanceWallet,
+                    contentDescription = "账户",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            IconButton(onClick = { navController.navigate("bill_calendar") }) {
+                Icon(
+                    Icons.Filled.CalendarMonth,
+                    contentDescription = "账单日历",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -186,7 +211,8 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
 
         SummaryCard(
             income = monthIncome.value ?: 0.0,
-            expense = monthExpense.value ?: 0.0
+            expense = monthExpense.value ?: 0.0,
+            previousMonthExpense = prevMonthExpense.value ?: 0.0
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -325,6 +351,8 @@ fun HomeScreen(viewModel: TransactionViewModel, navController: NavController) {
                         TransactionItem(
                             transaction = transaction,
                             category = category,
+                            accountName = accountList.value.find { it.id == transaction.accountId }?.name,
+                            toAccountName = accountList.value.find { it.id == transaction.toAccountId }?.name,
                             multiSelectMode = multiSelectMode,
                             isSelected = selectedIds.contains(transaction.id),
                             onEditClick = { onEditClick(transaction) },
@@ -447,11 +475,12 @@ fun MonthSelector(year: Int, month: Int, onPrevious: () -> Unit, onNext: () -> U
 }
 
 @Composable
-fun SummaryCard(income: Double, expense: Double) {
+fun SummaryCard(income: Double, expense: Double, previousMonthExpense: Double = 0.0) {
     val balance = income - expense
     val budgetManager = LocalBudgetManager.current
-    val budget = budgetManager.monthlyBudget
-    val (budgetProgress, isOverBudget) = budgetManager.getBudgetProgress(expense)
+    val budget = budgetManager.effectiveBudget(previousMonthExpense)
+    val carryOver = budgetManager.carryOverAmount(previousMonthExpense)
+    val (budgetProgress, isOverBudget) = budgetManager.getBudgetProgress(expense, previousMonthExpense)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -534,6 +563,13 @@ fun SummaryCard(income: Double, expense: Double) {
                         color = if (isOverBudget) Color(0xFFF44336) else MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
+                if (carryOver > 0) {
+                    Text(
+                        text = "含上月结转 ¥${String.format("%.2f", carryOver)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
             }
         }
     }
@@ -594,6 +630,8 @@ fun DayHeader(date: Date, transactions: List<Transaction>, @Suppress("UNUSED_PAR
 fun TransactionItem(
     transaction: Transaction,
     category: Category?,
+    accountName: String? = null,
+    toAccountName: String? = null,
     multiSelectMode: Boolean = false,
     isSelected: Boolean = false,
     onEditClick: () -> Unit = {},
@@ -643,10 +681,11 @@ fun TransactionItem(
                 shape = CircleShape,
                 modifier = Modifier.size(40.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (transaction.type == TransactionType.INCOME)
-                        Color(0xFFE8F5E9)
-                    else
-                        Color(0xFFFFEBEE)
+                    containerColor = when (transaction.type) {
+                        TransactionType.INCOME -> Color(0xFFE8F5E9)
+                        TransactionType.TRANSFER -> Color(0xFFE3F2FD)
+                        else -> Color(0xFFFFEBEE)
+                    }
                 )
             ) {
                 Box(
@@ -656,10 +695,11 @@ fun TransactionItem(
                     Icon(
                         imageVector = IconMapper.getIcon(category?.icon ?: "more_horiz"),
                         contentDescription = category?.name,
-                        tint = if (transaction.type == TransactionType.INCOME)
-                            Color(0xFF4CAF50)
-                        else
-                            Color(0xFFF44336),
+                        tint = when (transaction.type) {
+                            TransactionType.INCOME -> Color(0xFF4CAF50)
+                            TransactionType.TRANSFER -> Color(0xFF2196F3)
+                            else -> Color(0xFFF44336)
+                        },
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -677,6 +717,28 @@ fun TransactionItem(
                     text = transaction.note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            if (accountName != null) {
+                Text(
+                    text = if (transaction.type == TransactionType.TRANSFER && toAccountName != null) {
+                        "$accountName → $toAccountName"
+                    } else {
+                        accountName
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            if (transaction.tags.isNotEmpty()) {
+                Text(
+                    text = transaction.tags.split(",")
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ") { "#${it.trim()}" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1
                 )
             }
@@ -702,16 +764,39 @@ fun TransactionItem(
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = (if (transaction.type == TransactionType.INCOME) "+" else "-") +
-                    "¥${String.format("%.2f", transaction.amount)}",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = if (transaction.type == TransactionType.INCOME)
-                Color(0xFF4CAF50)
-            else
-                Color(0xFFF44336)
-        )
+        val amountColor = when (transaction.type) {
+            TransactionType.INCOME -> Color(0xFF4CAF50)
+            TransactionType.TRANSFER -> Color(0xFF2196F3)
+            else -> Color(0xFFF44336)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            val prefix = when (transaction.type) {
+                TransactionType.INCOME -> "+"
+                TransactionType.TRANSFER -> "⇄"
+                else -> "-"
+            }
+            if (transaction.originalAmount != null) {
+                Text(
+                    text = "$prefix${ExchangeRateRepository.symbolOf(transaction.currency)}" +
+                            String.format(Locale.US, "%.2f", transaction.originalAmount),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = amountColor
+                )
+                Text(
+                    text = "≈ ¥${String.format(Locale.US, "%.2f", transaction.amount)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    text = "$prefix¥${String.format(Locale.US, "%.2f", transaction.amount)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = amountColor
+                )
+            }
+        }
     }
 }
 

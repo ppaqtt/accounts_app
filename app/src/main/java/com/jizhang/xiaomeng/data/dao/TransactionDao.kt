@@ -44,6 +44,9 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE date >= :startDate AND date <= :endDate AND type = :type ORDER BY date DESC")
     fun getTransactionsByDateRangeAndType(startDate: Long, endDate: Long, type: TransactionType): Flow<List<Transaction>>
+
+    @Query("SELECT COALESCE(SUM(amount), 0.0) FROM transactions WHERE type = :type AND date >= :startDate AND date <= :endDate")
+    suspend fun getTotalAmountByTypeAndDateRangeOnce(type: TransactionType, startDate: Long, endDate: Long): Double
 }
 
 data class CategorySummary(

@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -332,6 +334,42 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
                     supportingContent = { Text("支持小萌记账、微信、QQ、支付宝") },
                     trailingContent = { Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.clickable { startImport() }
+                )
+                HorizontalDivider()
+
+                // 账户管理
+                ListItem(
+                    leadingContent = {
+                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = Color(0xFF2196F3))
+                    },
+                    headlineContent = { Text("账户管理") },
+                    supportingContent = { Text("现金、银行卡、支付宝、微信、信用卡") },
+                    trailingContent = { Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    modifier = Modifier.clickable { navController.navigate("accounts") }
+                )
+                HorizontalDivider()
+
+                // 账单日历
+                ListItem(
+                    leadingContent = {
+                        Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = Color(0xFFFF9800))
+                    },
+                    headlineContent = { Text("账单日历") },
+                    supportingContent = { Text("按天查看支出强度与明细") },
+                    trailingContent = { Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    modifier = Modifier.clickable { navController.navigate("bill_calendar") }
+                )
+                HorizontalDivider()
+
+                // 收支报告
+                ListItem(
+                    leadingContent = {
+                        Icon(Icons.Filled.BarChart, contentDescription = null, tint = Color(0xFF9C27B0))
+                    },
+                    headlineContent = { Text("收支报告") },
+                    supportingContent = { Text("周报/月报/年报，支持长图与 PDF") },
+                    trailingContent = { Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    modifier = Modifier.clickable { navController.navigate("report") }
                 )
                 HorizontalDivider()
 
@@ -914,6 +952,19 @@ fun ProfileScreen(viewModel: TransactionViewModel, navController: NavController)
                     headlineContent = { Text("月度预算") },
                     supportingContent = { Text(if (budgetManager.monthlyBudget > 0) "¥${budgetManager.monthlyBudget.toInt()}/月" else "未设置") },
                     modifier = Modifier.clickable { showBudgetDialog = true }
+                )
+                HorizontalDivider()
+
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.AutoGraph, contentDescription = null) },
+                    headlineContent = { Text("预算结转") },
+                    supportingContent = { Text("上月结余转入本月，80%/100% 提醒") },
+                    trailingContent = {
+                        Switch(
+                            checked = budgetManager.carryOverEnabled,
+                            onCheckedChange = { budgetManager.carryOverEnabled = it }
+                        )
+                    }
                 )
 
                 if (showBudgetDialog) {

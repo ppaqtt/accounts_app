@@ -18,10 +18,12 @@ class RecurringTransactionReceiver : BroadcastReceiver() {
             val app = context.applicationContext as JiZhangBenApplication
             val repository = app.recurringTransactionRepository
             val transactionRepository = app.transactionRepository
+            val accountRepository = app.accountRepository
 
             val today = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
 
             CoroutineScope(Dispatchers.IO).launch {
+                val defaultAccountId = accountRepository.getAccountsOnce().firstOrNull()?.id
                 // 获取今天需要执行的周期性账单
                 repository.getRecurringTransactionsByDay(today).collect { list ->
                     list.filter { it.isEnabled }.forEach { recurring ->
@@ -31,7 +33,8 @@ class RecurringTransactionReceiver : BroadcastReceiver() {
                             type = recurring.type,
                             categoryId = recurring.categoryId,
                             note = recurring.note.ifEmpty { "周期性账单" },
-                            date = Date()
+                            date = Date(),
+                            accountId = defaultAccountId
                         )
                         transactionRepository.insertTransaction(transaction)
                     }

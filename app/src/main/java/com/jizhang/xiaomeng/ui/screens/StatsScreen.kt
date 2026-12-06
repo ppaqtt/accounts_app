@@ -64,7 +64,8 @@ fun StatsScreen(viewModel: TransactionViewModel) {
     var selectedType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var isYearView by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("分类", "图表", "对比")
+    val tabs = listOf("分类", "图表", "对比", "资产")
+    val accountBalances = viewModel.accountBalances.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val income = if (isYearView) {
         viewModel.getTotalIncomeByYear(currentYear).observeAsState(initial = 0.0)
@@ -338,6 +339,11 @@ fun StatsScreen(viewModel: TransactionViewModel) {
                     }
                 }
             }
+            3 -> {
+                AssetDistribution(
+                    balances = accountBalances.value
+                )
+            }
             2 -> {
                 // 对比 tab
                 Column(
@@ -371,6 +377,77 @@ fun StatsScreen(viewModel: TransactionViewModel) {
                         currentValue = thisYearIncome.value ?: 0.0,
                         previousValue = lastYearIncome.value ?: 0.0,
                         label = "收入"
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AssetDistribution(balances: List<com.jizhang.xiaomeng.data.model.AccountBalance>) {
+    val totalAssets = balances.filter { !it.account.type.isLiability }.sumOf { it.balance }
+    val totalLiabilities = balances.filter { it.account.type.isLiability }.sumOf { it.balance }
+    val maxAbs = balances.maxOfOrNull { kotlin.math.abs(it.balance) } ?: 0.0
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("净资产", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = "¥${String.format("%.2f", totalAssets + totalLiabilities)}",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("资产 ¥${String.format("%.2f", totalAssets)}", color = Color(0xFF4CAF50))
+                    Text("负债 ¥${String.format("%.2f", totalLiabilities)}", color = Color(0xFFF44336))
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("账户分布", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(8.dp))
+        if (balances.isEmpty()) {
+            Text("暂无账户数据", color = Color.Gray)
+        } else {
+            balances.forEach { item ->
+                val ratio = if (maxAbs > 0) (kotlin.math.abs(item.balance) / maxAbs).toFloat() else 0f
+                val color = if (item.balance >= 0) Color(0xFF4CAF50) else Color(0xFFF44336)
+                Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "${item.account.name} · ${item.account.type.displayName}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "¥${String.format("%.2f", item.balance)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = color,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                        color = color,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 }
             }

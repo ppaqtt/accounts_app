@@ -37,6 +37,7 @@ fun TransactionDetailScreen(
         transaction = tx
         if (tx != null) {
             noteText = tx.note
+            tagsText = tx.tags
             val cat = viewModel.getCategoryById(tx.categoryId)
             if (cat != null) {
                 categoryName = cat.name
@@ -107,23 +108,37 @@ fun TransactionDetailScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE) "支出" else "收入",
+                            text = when (tx.type) {
+                                com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE -> "支出"
+                                com.jizhang.xiaomeng.data.model.TransactionType.INCOME -> "收入"
+                                com.jizhang.xiaomeng.data.model.TransactionType.TRANSFER -> "转账"
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE)
-                                Color(0xFFF44336)
-                            else
-                                Color(0xFF4CAF50)
+                            color = when (tx.type) {
+                                com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE -> Color(0xFFF44336)
+                                com.jizhang.xiaomeng.data.model.TransactionType.INCOME -> Color(0xFF4CAF50)
+                                com.jizhang.xiaomeng.data.model.TransactionType.TRANSFER -> Color(0xFF2196F3)
+                            }
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "¥${String.format("%.2f", tx.amount)}",
+                            text = "¥${String.format(Locale.US, "%.2f", tx.amount)}",
                             style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE)
-                                Color(0xFFF44336)
-                            else
-                                Color(0xFF4CAF50)
+                            color = when (tx.type) {
+                                com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE -> Color(0xFFF44336)
+                                com.jizhang.xiaomeng.data.model.TransactionType.INCOME -> Color(0xFF4CAF50)
+                                com.jizhang.xiaomeng.data.model.TransactionType.TRANSFER -> Color(0xFF2196F3)
+                            }
                         )
+                        if (tx.originalAmount != null) {
+                            Text(
+                                text = "原币 ${tx.currency} ${String.format(Locale.US, "%.2f", tx.originalAmount)}" +
+                                        " · 汇率 ${tx.exchangeRate}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -184,14 +199,38 @@ fun TransactionDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE) "支出" else "收入",
+                                text = when (tx.type) {
+                                    com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE -> "支出"
+                                    com.jizhang.xiaomeng.data.model.TransactionType.INCOME -> "收入"
+                                    com.jizhang.xiaomeng.data.model.TransactionType.TRANSFER -> "转账"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = if (tx.type == com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE)
-                                    Color(0xFFF44336)
-                                else
-                                    Color(0xFF4CAF50)
+                                color = when (tx.type) {
+                                    com.jizhang.xiaomeng.data.model.TransactionType.EXPENSE -> Color(0xFFF44336)
+                                    com.jizhang.xiaomeng.data.model.TransactionType.INCOME -> Color(0xFF4CAF50)
+                                    com.jizhang.xiaomeng.data.model.TransactionType.TRANSFER -> Color(0xFF2196F3)
+                                }
                             )
+                        }
+
+                        if (tx.currency != "CNY") {
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "币种",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = tx.currency,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
@@ -221,7 +260,7 @@ fun TransactionDetailScreen(
                 // 保存按钮
                 Button(
                     onClick = {
-                        val updatedTx = tx.copy(note = noteText)
+                        val updatedTx = tx.copy(note = noteText, tags = tagsText)
                         viewModel.updateTransaction(updatedTx)
                         navController.popBackStack()
                     },

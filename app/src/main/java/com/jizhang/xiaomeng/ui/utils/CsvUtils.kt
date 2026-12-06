@@ -1,5 +1,7 @@
 package com.jizhang.xiaomeng.ui.utils
 
+import com.jizhang.xiaomeng.data.model.Account
+import com.jizhang.xiaomeng.data.model.AccountType
 import com.jizhang.xiaomeng.data.model.Category
 import com.jizhang.xiaomeng.data.model.Transaction
 import com.jizhang.xiaomeng.data.model.TransactionType
@@ -12,16 +14,19 @@ import java.util.Locale
 
 object CsvUtils {
 
-    private const val CSV_HEADER = "id,type,amount,category_name,note,date,created_at"
+    private const val CSV_HEADER =
+        "id,type,amount,category_name,note,date,created_at,account_name,to_account_name,currency,original_amount,exchange_rate"
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
     private val dateOnlyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
     fun exportToCsv(
         transactions: List<Transaction>,
         categories: List<Category>,
+        accounts: List<Account>,
         outputStream: OutputStream
     ): Int {
         val categoryMap = categories.associateBy { it.id }
+        val accountMap = accounts.associateBy { it.id }
         var count = 0
 
         OutputStreamWriter(outputStream).use { writer ->
@@ -37,7 +42,12 @@ object CsvUtils {
                     escapeCsv(categoryName),
                     escapeCsv(transaction.note),
                     dateFormat.format(transaction.date),
-                    dateFormat.format(transaction.createdAt)
+                    dateFormat.format(transaction.createdAt),
+                    escapeCsv(transaction.accountId?.let { accountMap[it]?.name } ?: ""),
+                    escapeCsv(transaction.toAccountId?.let { accountMap[it]?.name } ?: ""),
+                    transaction.currency,
+                    transaction.originalAmount?.let { String.format(Locale.US, "%.2f", it) } ?: "",
+                    String.format(Locale.US, "%.6f", transaction.exchangeRate)
                 ).joinToString(",")
                 writer.write(line)
                 writer.write("\n")
@@ -50,9 +60,11 @@ object CsvUtils {
 
     fun importFromCsv(
         inputStream: InputStream,
-        categories: List<Category>
+        categories: List<Category>,
+        accounts: List<Account>
     ): ImportResult {
         val categoryMap = categories.associateBy { it.name.lowercase(Locale.getDefault()) }
+        val accountMap = accounts.associateBy { it.name.lowercase(Locale.getDefault()) }
         val transactions = mutableListOf<Transaction>()
         var totalLines = 0
         var successCount = 0
@@ -62,6 +74,15 @@ object CsvUtils {
         val lines = content.lines().filter { it.isNotBlank() }
 
         val format = detectCsvFormat(lines)
+        val defaultAccountType = when (format) {
+            CsvFormat.ALIPAY -> AccountType.ALIPAY
+            CsvFormat.WECHAT -> AccountType.WECHAT
+            CsvFormat.QQ -> AccountType.OTHER
+            CsvFormat.CUSTOM -> null
+        }
+        val defaultAccountId = defaultAccountType?.let { type ->
+            accounts.firstOrNull { it.type == type }?.id
+        }
 
         var isFirstLine = true
         for (line in lines) {
@@ -77,7 +98,7 @@ object CsvUtils {
 
             totalLines++
             try {
-                val transaction = parseLine(currentLine, format, categoryMap)
+                val transaction = parseLine(currentLine, format, categoryMap, accountMap, defaultAccountId)
                 if (transaction != null) {
                     transactions.add(transaction)
                     successCount++
@@ -131,22 +152,25 @@ object CsvUtils {
     private fun parseLine(
         line: String,
         format: CsvFormat,
-        categoryMap: Map<String, Category>
+        categoryMap: Map<String, Category>,
+        accountMap: Map<String, Account>,
+        defaultAccountId: Long?
     ): Transaction? {
         val columns = parseCsvLine(line)
         if (columns.isEmpty()) return null
 
         return when (format) {
-            CsvFormat.CUSTOM -> parseCustomFormat(columns, categoryMap)
-            CsvFormat.ALIPAY -> parseAlipayFormat(columns, categoryMap)
-            CsvFormat.WECHAT -> parseWechatFormat(columns, categoryMap)
-            CsvFormat.QQ -> parseQqFormat(columns, categoryMap)
+            CsvFormat.CUSTOM -> parseCustomFormat(columns, categoryMap, accountMap)
+            CsvFormat.ALIPAY -> parseAlipayFormat(columns, categoryMap, defaultAccountId)
+            CsvFormat.WECHAT -> parseWechatFormat(columns, categoryMap, defaultAccountId)
+            CsvFormat.QQ -> parseQqFormat(columns, categoryMap, defaultAccountId)
         }
     }
 
     private fun parseCustomFormat(
         columns: List<String>,
-        categoryMap: Map<String, Category>
+        categoryMap: Map<String, Category>,
+        accountMap: Map<String, Account>
     ): Transaction? {
         if (columns.size < 6) return null
 
@@ -186,18 +210,30 @@ object CsvUtils {
 
         if (categoryId == -1L) return null
 
+        val accountName = columns.getOrNull(7)?.trim().orEmpty()
+        val toAccountName = columns.getOrNull(8)?.trim().orEmpty()
+        val currency = columns.getOrNull(9)?.trim()?.takeIf { it.isNotEmpty() } ?: "CNY"
+        val originalAmount = columns.getOrNull(10)?.trim()?.toDoubleOrNull()
+        val exchangeRate = columns.getOrNull(11)?.trim()?.toDoubleOrNull() ?: 1.0
+
         return Transaction(
             amount = amount,
             type = type,
             categoryId = categoryId,
             note = note,
-            date = date
+            date = date,
+            accountId = accountMap[accountName.lowercase(Locale.getDefault())]?.id,
+            toAccountId = accountMap[toAccountName.lowercase(Locale.getDefault())]?.id,
+            currency = currency,
+            originalAmount = originalAmount,
+            exchangeRate = exchangeRate
         )
     }
 
     private fun parseAlipayFormat(
         columns: List<String>,
-        categoryMap: Map<String, Category>
+        categoryMap: Map<String, Category>,
+        defaultAccountId: Long?
     ): Transaction? {
         if (columns.size < 5) return null
 
@@ -284,13 +320,15 @@ object CsvUtils {
             type = type,
             categoryId = categoryId,
             note = note.ifEmpty { "支付宝导入" },
-            date = date
+            date = date,
+            accountId = defaultAccountId
         )
     }
 
     private fun parseWechatFormat(
         columns: List<String>,
-        categoryMap: Map<String, Category>
+        categoryMap: Map<String, Category>,
+        defaultAccountId: Long?
     ): Transaction? {
         if (columns.size < 5) return null
 
@@ -369,13 +407,15 @@ object CsvUtils {
             type = type,
             categoryId = categoryId,
             note = note.ifEmpty { "微信导入" },
-            date = date
+            date = date,
+            accountId = defaultAccountId
         )
     }
 
     private fun parseQqFormat(
         columns: List<String>,
-        categoryMap: Map<String, Category>
+        categoryMap: Map<String, Category>,
+        defaultAccountId: Long?
     ): Transaction? {
         if (columns.size < 4) return null
 
@@ -458,7 +498,8 @@ object CsvUtils {
             type = type,
             categoryId = categoryId,
             note = note.ifEmpty { "QQ导入" },
-            date = date
+            date = date,
+            accountId = defaultAccountId
         )
     }
 

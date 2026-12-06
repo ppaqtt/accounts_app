@@ -21,7 +21,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.jizhang.xiaomeng.ui.screens.AccountsScreen
 import com.jizhang.xiaomeng.ui.screens.AddTransactionScreen
+import com.jizhang.xiaomeng.ui.screens.BillCalendarScreen
 import com.jizhang.xiaomeng.ui.screens.CategoryBudgetScreen
 import com.jizhang.xiaomeng.ui.screens.CategoryManageScreen
 import com.jizhang.xiaomeng.ui.screens.HomeScreen
@@ -120,6 +122,18 @@ fun JiZhangBenApp(viewModel: TransactionViewModel) {
             }
             composable("report") {
                 ReportScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable("accounts") {
+                AccountsScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable("bill_calendar") {
+                BillCalendarScreen(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() }
                 )

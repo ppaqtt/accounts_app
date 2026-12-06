@@ -88,6 +88,10 @@ class TransactionRepository(private val transactionDao: TransactionDao) {
         return transactionDao.getTotalAmountByTypeAndDateRange(type, startDate, endDate)
     }
 
+    suspend fun getTotalAmountByTypeAndDateRangeOnce(type: TransactionType, startDate: Long, endDate: Long): Double {
+        return transactionDao.getTotalAmountByTypeAndDateRangeOnce(type, startDate, endDate)
+    }
+
     fun getCategorySummaryByTypeAndYear(type: TransactionType, year: Int): Flow<List<com.jizhang.xiaomeng.data.dao.CategorySummary>> {
         val calendar = Calendar.getInstance()
         calendar.set(year, 0, 1, 0, 0, 0)

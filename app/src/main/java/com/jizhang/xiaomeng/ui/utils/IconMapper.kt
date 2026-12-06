@@ -1,19 +1,23 @@
 package com.jizhang.xiaomeng.ui.utils
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -34,7 +38,11 @@ object IconMapper {
         "card_giftcard" to Icons.Filled.CardGiftcard,
         "trending_up" to Icons.AutoMirrored.Filled.TrendingUp,
         "work" to Icons.Filled.Work,
-        "add" to Icons.Filled.Add
+        "add" to Icons.Filled.Add,
+        "payments" to Icons.Filled.Payments,
+        "account_balance" to Icons.Filled.AccountBalance,
+        "credit_card" to Icons.Filled.CreditCard,
+        "swap_horiz" to Icons.Filled.SwapHoriz
     )
 
     fun getIcon(iconName: String): ImageVector {
